@@ -1,0 +1,180 @@
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+
+# 1. CẤU HÌNH TRANG & GIAO DIỆN (Tone màu Unitel: Cam #FF5100, Tím than/Trắng)
+st.set_page_config(page_title="Unitel Revenue & Subscriber Dashboard", layout="wide")
+PRIMARY_COLOR = "#FF5100"
+
+st.markdown(f"""
+    <style>
+    .main {{ background-color: #f8f9fa; }}
+    .kpi-card {{
+        background-color: white; padding: 20px; border-radius: 10px;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.1); border-left: 5px solid {PRIMARY_COLOR};
+    }}
+    .kpi-title {{ font-size: 14px; color: #6c757d; font-weight: bold; }}
+    .kpi-value {{ font-size: 24px; color: #111; font-weight: bold; }}
+    </style>
+""", unsafe_allow_html=True)
+
+# 2. ĐỌC VÀ XỬ LÝ DỮ LIỆU ĐÍNH KÈM
+@st.cache_data
+def load_data():
+    # Đọc dữ liệu từ file csv bạn đã tải lên (Thay đổi đường dẫn nếu cần)
+    df = pd.read_csv("Mau.xlsx - Sheet1.csv")
+    
+    # Chuẩn hóa dữ liệu theo Blueprint
+    df['MONTH_ACTIVE'] = df['MONTH_ACTIVE'].astype(str)
+    
+    # Tính toán các cột tổng hợp nếu chưa có sẵn để vẽ Revenue Mix
+    # Dựa vào file Blueprint: tot_data_charge, tot_voice_charge, tot_sms_charge, VAS_ORG_CHARGE
+    # Giả định phân rã từ dữ liệu gốc hoặc gom nhóm dựa trên trường có sẵn
+    df['G_ORG_CHARGE'] = df['G_ORG_CHARGE'].fillna(0) # Data charge g-volume
+    df['VAS_ORG_CHARGE'] = df['VAS_ORG_CHARGE'].fillna(0)
+    
+    # Giả lập hoặc lấy từ tổng doanh thu trừ đi nếu thiếu cột chi tiết voice/sms
+    df['DATA_REVENUE'] = df['G_ORG_CHARGE']
+    df['VAS_REVENUE'] = df['VAS_ORG_CHARGE']
+    df['VOICE_SMS_REVENUE'] = df['T_ORG_CHARGE'] - (df['DATA_REVENUE'] + df['VAS_REVENUE'])
+    df['VOICE_SMS_REVENUE'] = df['VOICE_SMS_REVENUE'].clip(lower=0) 
+    
+    return df
+
+try:
+    df = load_data()
+except Exception as e:
+    st.error("Vui lòng đảm bảo file 'Mau.xlsx - Sheet1.csv' nằm cùng thư mục với file chạy app.py.")
+    st.stop()
+
+# 3. THANH FILTER PANEL (BÊN TRÁI - THEO ĐÚNG BLUEPRINT PAGE 2 & 3)
+st.sidebar.image("https://upload.wikimedia.org/wikipedia/commons/e/e8/Unitel_Logo.png", width=150) # Thay thế bằng link ảnh logo Unitel nếu có
+st.sidebar.header("BỘ LỌC DỮ LIỆU (FILTER PANEL)")
+
+months = sorted(df['MONTH_ACTIVE'].unique())
+selected_month = st.sidebar.multiselect("Tháng (Month)", months, default=months)
+
+provinces = sorted(df['PROVINCE_CODE_HOME'].dropna().unique())
+selected_province = st.sidebar.multiselect("Tỉnh/Thành phố (Province)", provinces, default=provinces)
+
+cust_types = sorted(df['CUST_TYPE'].dropna().unique())
+selected_cust = st.sidebar.multiselect("Loại khách hàng (Customer Type)", cust_types, default=cust_types)
+
+products = sorted(df['PRODUCT_CODE'].dropna().unique())
+selected_product = st.sidebar.multiselect("Sản phẩm (Product)", products, default=products[:5] if len(products)>5 else products)
+
+# Lọc dữ liệu động theo lựa chọn của người dùng
+df_filtered = df[
+    (df['MONTH_ACTIVE'].isin(selected_month)) &
+    (df['PROVINCE_CODE_HOME'].isin(selected_province)) &
+    (df['CUST_TYPE'].isin(selected_cust)) &
+    (df['PRODUCT_CODE'].isin(selected_product))
+]
+
+# 4. TIÊU ĐỀ CHÍNH
+st.title("📊 Blueprint Dashboard - Revenue & Subscriber Dashboard (Unitel)")
+st.caption("Dành cho Giám đốc Kinh doanh điều hành | Cập nhật tự động theo bộ lọc")
+
+# TÁCH TRANG THEO BLUEPRINT
+tab1, tab2, tab3 = st.tabs(["1. Executive Overview", "2. Revenue Analysis", "3. Province Performance"])
+
+# ==========================================
+# PAGE 1: EXECUTIVE OVERVIEW
+# ==========================================
+with tab1:
+    # Tính toán KPI Động
+    total_rev = df_filtered['T_ORG_CHARGE'].sum()
+    total_subs = df_filtered['NUM_REAL_SUBS'].sum()
+    total_5g_subs = df_filtered['NUM_REAL_5G_SUBS'].sum()
+    
+    penetration_5g = (total_5g_subs / total_subs * 100) if total_subs > 0 else 0
+    arpu = (total_rev / total_subs) if total_subs > 0 else 0
+
+    # Hiển thị KPI Cards dạng hàng ngang
+    kpi1, kpi2, kpi3, kpi4, kpi5 = st.columns(5)
+    with kpi1:
+        st.markdown(f'<div class="kpi-card"><div class="kpi-title">TOTAL REVENUE</div><div class="kpi-value">{total_rev:,.0f} LAK</div></div>', unsafe_allow_html=True)
+    with kpi2:
+        st.markdown(f'<div class="kpi-card"><div class="kpi-title">TOTAL SUBSCRIBERS</div><div class="kpi-value">{total_subs:,.0f}</div></div>', unsafe_allow_html=True)
+    with kpi3:
+        st.markdown(f'<div class="kpi-card"><div class="kpi-title">5G SUBSCRIBERS</div><div class="kpi-value">{total_5g_subs:,.0f}</div></div>', unsafe_allow_html=True)
+    with kpi4:
+        st.markdown(f'<div class="kpi-card"><div class="kpi-title">5G PENETRATION</div><div class="kpi-value">{penetration_5g:.2f}%</div></div>', unsafe_allow_html=True)
+    with kpi5:
+        st.markdown(f'<div class="kpi-card"><div class="kpi-title">ARPU</div><div class="kpi-value">{arpu:,.2f}</div></div>', unsafe_allow_html=True)
+
+    st.write("---")
+
+    # BIỂU ĐỒ TRÊN PAGE 1
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        st.subheader("Cơ cấu doanh thu (Revenue Mix)")
+        mix_data = {
+            "Dịch vụ": ["Data (G_ORG)", "VAS", "Voice & SMS (Ước tính)"],
+            "Doanh thu": [df_filtered['DATA_REVENUE'].sum(), df_filtered['VAS_REVENUE'].sum(), df_filtered['VOICE_SMS_REVENUE'].sum()]
+        }
+        df_mix = pd.DataFrame(mix_data)
+        fig_donut = px.pie(df_mix, names="Dịch vụ", values="Doanh thu", hole=0.4,
+                           color_discrete_sequence=[PRIMARY_COLOR, "#1F3B68", "#A6B1E1"])
+        st.plotly_chart(fig_donut, use_container_width=True)
+
+    with col2:
+        st.subheader("Xu hướng doanh thu theo tháng (Revenue Trend)")
+        df_trend = df_filtered.groupby('MONTH_ACTIVE')['T_ORG_CHARGE'].sum().reset_index()
+        fig_line = px.line(df_trend, x='MONTH_ACTIVE', y='T_ORG_CHARGE', markers=True,
+                           labels={'T_ORG_CHARGE': 'Doanh thu (LAK)', 'MONTH_ACTIVE': 'Tháng'})
+        fig_line.update_traces(line_color=PRIMARY_COLOR)
+        st.plotly_chart(fig_line, use_container_width=True)
+
+    # TOP XẾP HẠNG TỈNH THÀNH (Hỗ trợ Drill-down khi click xem bảng)
+    st.subheader("Top Tỉnh thành có doanh thu cao nhất (Top Province Ranking)")
+    df_prov = df_filtered.groupby('PROVINCE_CODE_HOME')['T_ORG_CHARGE'].sum().reset_index().sort_values(by='T_ORG_CHARGE', ascending=False)
+    fig_bar = px.bar(df_prov.head(10), x='T_ORG_CHARGE', y='PROVINCE_CODE_HOME', orientation='h',
+                     color_discrete_sequence=[PRIMARY_COLOR], labels={'T_ORG_CHARGE':'Doanh thu', 'PROVINCE_CODE_HOME':'Mã Tỉnh'})
+    fig_bar.update_layout(yaxis={'categoryorder':'total ascending'})
+    st.plotly_chart(fig_bar, use_container_width=True)
+
+# ==========================================
+# PAGE 2: REVENUE ANALYSIS
+# ==========================================
+with tab2:
+    st.subheader("Phân tích chi tiết nguồn tạo doanh thu")
+    
+    # Phân tích doanh thu theo Loại khách hàng và Sản phẩm
+    col_analysis1, col_analysis2 = st.columns(2)
+    
+    with col_analysis1:
+        st.write("**Doanh thu theo Loại khách hàng (Customer Type)**")
+        df_cust_rev = df_filtered.groupby('CUST_TYPE')['T_ORG_CHARGE'].sum().reset_index()
+        fig_cust = px.bar(df_cust_rev, x='CUST_TYPE', y='T_ORG_CHARGE', color_discrete_sequence=["#1F3B68"])
+        st.plotly_chart(fig_cust, use_container_width=True)
+        
+    with col_analysis2:
+        st.write("**Doanh thu theo Hạ tầng mạng (Infras: 4G/5G...)**")
+        if 'INFRAS' in df_filtered.columns:
+            df_inf = df_filtered.groupby('INFRAS')['T_ORG_CHARGE'].sum().reset_index()
+            fig_inf = px.pie(df_inf, names='INFRAS', values='T_ORG_CHARGE', color_discrete_sequence=["#FF5100", "#36454F"])
+            st.plotly_chart(fig_inf, use_container_width=True)
+        else:
+            st.info("Không tìm thấy trường dữ liệu INFRAS trong tập dữ liệu.")
+
+# ==========================================
+# PAGE 3: PROVINCE PERFORMANCE & DRILL-DOWN
+# ==========================================
+with tab3:
+    st.subheader("Hiệu quả kinh doanh theo khu vực và Drill-down dữ liệu")
+    st.write("Chọn một Tỉnh cụ thể ở Filter bên trái để thực hiện drill-down chi tiết tới cấp Trung tâm Kinh doanh (Business Center Code).")
+    
+    # Bảng tổng hợp hỗ trợ drill-down xem chi tiết
+    df_drill = df_filtered.groupby(['PROVINCE_CODE_HOME', 'BUS_CENTER_CODE_HOME'])[['T_ORG_CHARGE', 'NUM_REAL_SUBS', 'NUM_REAL_5G_SUBS']].sum().reset_index()
+    
+    # Đổi tên cột hiển thị cho thân thiện
+    df_drill.columns = ['Mã Tỉnh', 'Mã Trung Tâm KD', 'Tổng Doanh Thu (LAK)', 'Tổng Thuê Bao', 'Thuê Bao 5G']
+    
+    st.dataframe(df_drill.style.format({
+        'Tổng Doanh Thu (LAK)': '{:,.0f}',
+        'Tổng Thuê Bao': '{:,.0f}',
+        'Thuê Bao 5G': '{:,.0f}'
+    }), use_container_width=True)
